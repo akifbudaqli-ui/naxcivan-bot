@@ -22,17 +22,11 @@ LIST_URL = BASE + "/az/faydali/xeberler"
 ARTICLE_URL = BASE + "/az/faydali/xeberler/{id}"
 STATE_FILE = "state.json"
 
-# Axtarılan sözlər (hərflər sadələşdirilmiş yazılır: ç->c, ş->s, ı->i, ə->e ...).
-# İstəsəniz siyahıya söz əlavə edə və ya silə bilərsiniz.
+# Axtarılan ifadələr. Böyük/kiçik hərf fərq etmir
+# (Naxçıvan, NAXÇIVAN, naxçıvan - hamısı tapılır).
 KEYWORDS = [
-    "naxcivan",   # Naxçıvan, NAXÇIVAN, Naxcivan
-    "sahtaxti",   # Şahtaxtı gömrük-buraxılış məntəqəsi
-    "sederek",    # Sədərək
-    "culfa",      # Culfa
-    "ordubad",    # Ordubad
-    "serur",      # Şərur
-    "sahbuz",     # Şahbuz
-    "kengerli",   # Kəngərli
+    "Naxçıvan",
+    "Naxçıvan Baş Gömrük İdarəsi",
 ]
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (naxcivan-xeber-bildirisi)"}
@@ -93,8 +87,8 @@ def read_article(news_id: int):
 
 
 def is_naxcivan(title: str, body: str) -> bool:
-    text = normalize(title + " " + body)
-    return any(k in text for k in KEYWORDS)
+    text = normalize(" ".join((title + " " + body).split()))
+    return any(normalize(k) in text for k in KEYWORDS)
 
 
 def send_telegram(message: str) -> None:
