@@ -89,15 +89,17 @@ def listed_ids() -> list[int]:
 
 
 def article_date(text: str):
-    """Mətndəki ilk tarixi (məs. "12 Dekabr 2026") qaytarır, tapılmasa None."""
+    """Mətndəki ən son tarixi (məs. "12 Dekabr 2026") qaytarır, tapılmasa None.
+    Mətndə köhnə tarixlər keçsə də, dərc tarixi adətən ən sonuncu olur."""
+    dates = []
     for m in DATE_RE.finditer(text):
         month = AYLAR.get(normalize(m.group(2)))
         if month:
             try:
-                return datetime.date(int(m.group(3)), month, int(m.group(1)))
+                dates.append(datetime.date(int(m.group(3)), month, int(m.group(1))))
             except ValueError:
                 continue
-    return None
+    return max(dates) if dates else None
 
 
 def read_article(news_id: int):
