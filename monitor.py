@@ -1,7 +1,8 @@
 """
 customs.gov.az xəbərlərini yoxlayır və Naxçıvanla bağlı yeni xəbər
 çıxanda Telegram vasitəsilə bildiriş göndərir.
-Hər axşam qısa hesabat göndərir, problem olanda xəbərdarlıq edir.
+Günorta və axşam qısa hesabat göndərir, problem olanda xəbərdarlıq edir.
+Naxçıvanla bağlı olmayan yeni xəbərlər səssiz bildirişlə gəlir.
 
 Lazım olan gizli dəyərlər (GitHub > Settings > Secrets):
   TELEGRAM_TOKEN   - @BotFather-in verdiyi token
@@ -31,7 +32,7 @@ KEYWORDS = [
     "Naxçıvan Baş Gömrük İdarəsi",
 ]
 
-REPORT_HOUR = 21        # gündəlik hesabatın saatı (Bakı vaxtı)
+REPORT_HOURS = [12, 21]  # hesabat saatları (Bakı vaxtı)
 FAILS_BEFORE_ALERT = 3  # ardıcıl neçə uğursuz yoxlamadan sonra xəbərdarlıq gəlsin
 MAX_AGE_DAYS = 3        # bundan köhnə xəbərlər göndərilmir
 SEEN_LIMIT = 500
@@ -125,13 +126,14 @@ def is_naxcivan(title: str, body: str) -> bool:
     return any(normalize(k) in text for k in KEYWORDS)
 
 
-def send_telegram(message: str, preview: bool = False) -> None:
+def send_telegram(message: str, preview: bool = False, silent: bool = False) -> None:
     if not TOKEN or not CHAT_ID:
         raise RuntimeError("TELEGRAM_TOKEN və ya TELEGRAM_CHAT_ID təyin edilməyib.")
     r = requests.post(
         f"https://api.telegram.org/bot{TOKEN}/sendMessage",
         data={"chat_id": CHAT_ID, "text": message, "parse_mode": "HTML",
-              "disable_web_page_preview": "false" if preview else "true"},
+              "disable_web_page_preview": "false" if preview else "true",
+              "disable_notification": "true" if silent else "false"},
         timeout=30,
     )
     if not r.ok:
@@ -214,7 +216,10 @@ def check_news(state: dict) -> None:
                     state["last_nax"] = nax_info(news_id, title, date)
                     print(f"{news_id}: GÖNDƏRİLDİ - {title}")
                 else:
-                    print(f"{news_id}: Naxçıvanla bağlı deyil - {title}")
+                    url = ARTICLE_URL.format(id=news_id)
+                    send_telegram(f"🔹 Yeni xəbər (Naxçıvanla bağlı deyil):\n"
+                                  f"{html.escape(title)}\n{url}", silent=True)
+                    print(f"{news_id}: Naxçıvanla bağlı deyil (səssiz göndərildi) - {title}")
         seen.append(news_id)
 
 
@@ -237,10 +242,22 @@ def handle_success(state: dict) -> None:
     state["fails"] = 0
 
 
-def maybe_daily_report(state: dict) -> None:
+def due_report_slot(now: datetime.datetime):
+    """İndiyə qədər çatmış ən son hesabat vaxtı: (tarix, saat)."""
+    passed = [h for h in REPORT_HOURS if now.hour >= h]
+    if passed:
+        return now.date(), passed[-1]
+    return now.date() - datetime.timedelta(days=1), REPORT_HOURS[-1]
+
+
+def maybe_report(state: dict) -> None:
     now = now_baku()
-    today = now.date().isoformat()
-    if now.hour < REPORT_HOUR or state.get("last_report") == today:
+    day, hour = due_report_slot(now)
+    key = f"{day.isoformat()} {hour:02d}"
+    last = state.get("last_report", "")
+    if len(last) == 10:  # köhnə format: yalnız tarix = həmin günün axşam hesabatı
+        last = f"{last} {REPORT_HOURS[-1]:02d}"
+    if last >= key:
         return
 
     if state.get("fails", 0) >= FAILS_BEFORE_ALERT:
@@ -248,25 +265,26 @@ def maybe_daily_report(state: dict) -> None:
     else:
         status = "✅ Bot normal işləyir."
 
+    name = "Günorta hesabatı" if hour < 17 else "Axşam hesabatı"
     new, nax = state.get("day_new", 0), state.get("day_nax", 0)
     lines = [
-        f"📊 <b>Gündəlik hesabat ({now.strftime('%d.%m.%Y')})</b>",
+        f"📊 <b>{name} ({day.strftime('%d.%m.%Y')})</b>",
         status,
-        f"Bu gün saytda {new} yeni xəbər çıxıb, {nax}-i Naxçıvanla bağlıdır.",
+        f"Son hesabatdan bəri saytda {new} yeni xəbər çıxıb, {nax}-i Naxçıvanla bağlıdır.",
         "",
     ]
-    last = state.get("last_nax")
-    if last:
+    last_nax = state.get("last_nax")
+    if last_nax:
         lines += [
-            f"📰 Naxçıvanla bağlı ən son xəbər ({fmt_date(last['date'])}):",
-            f"<b>{html.escape(last['title'])}</b>",
-            ARTICLE_URL.format(id=last["id"]),
+            f"📰 Naxçıvanla bağlı ən son xəbər ({fmt_date(last_nax['date'])}):",
+            f"<b>{html.escape(last_nax['title'])}</b>",
+            ARTICLE_URL.format(id=last_nax["id"]),
         ]
     else:
         lines.append("📰 Naxçıvanla bağlı xəbər hələ qeydə alınmayıb.")
 
     send_telegram("\n".join(lines))
-    state["last_report"] = today
+    state["last_report"] = key
     state["day_new"] = 0
     state["day_nax"] = 0
 
@@ -281,7 +299,7 @@ def main() -> int:
             handle_failure(state, e)
         else:
             handle_success(state)
-        maybe_daily_report(state)
+        maybe_report(state)
     except Exception as e:  # Telegram özü işləmirsə - GitHub e-poçtla xəbər verəcək
         print(f"Telegrama göndərmək alınmadı: {e}")
         exit_code = 1
