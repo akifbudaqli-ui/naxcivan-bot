@@ -130,13 +130,18 @@ def is_naxcivan(title: str, body: str) -> bool:
 def send_telegram(message: str, preview: bool = False, silent: bool = False) -> None:
     if not TOKEN or not CHAT_ID:
         raise RuntimeError("TELEGRAM_TOKEN və ya TELEGRAM_CHAT_ID təyin edilməyib.")
-    r = requests.post(
-        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-        data={"chat_id": CHAT_ID, "text": message, "parse_mode": "HTML",
-              "disable_web_page_preview": "false" if preview else "true",
-              "disable_notification": "true" if silent else "false"},
-        timeout=30,
-    )
+    data = {"chat_id": CHAT_ID, "text": message, "parse_mode": "HTML",
+            "disable_web_page_preview": "false" if preview else "true",
+            "disable_notification": "true" if silent else "false"}
+    for attempt in range(3):  # qısa şəbəkə kəsintilərinə görə 3 cəhd
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+                              data=data, timeout=30)
+            break
+        except requests.RequestException:
+            if attempt == 2:
+                raise
+            time.sleep(5)
     if not r.ok:
         raise RuntimeError(f"Telegram xətası: {r.status_code}")
 
@@ -351,7 +356,10 @@ def main() -> int:
         else:
             handle_success(state)
         maybe_report(state)
-        handle_commands(state)
+        try:
+            handle_commands(state)
+        except Exception as e:  # /status vacib deyil - növbəti yoxlamada yenə baxılacaq
+            print(f"/status yoxlanıla bilmədi: {e}")
     except Exception as e:  # Telegram özü işləmirsə - GitHub e-poçtla xəbər verəcək
         print(f"Telegrama göndərmək alınmadı: {e}")
         exit_code = 1
