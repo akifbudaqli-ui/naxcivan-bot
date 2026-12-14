@@ -3,6 +3,7 @@ customs.gov.az xəbərlərini yoxlayır və Naxçıvanla bağlı yeni xəbər
 çıxanda Telegram vasitəsilə bildiriş göndərir.
 Günorta və axşam qısa hesabat göndərir, problem olanda xəbərdarlıq edir.
 Naxçıvanla bağlı olmayan yeni xəbərlər səssiz bildirişlə gəlir.
+Bota /status yazanda (10 dəqiqə ərzində) vəziyyəti bildirir.
 
 Lazım olan gizli dəyərlər (GitHub > Settings > Secrets):
   TELEGRAM_TOKEN   - @BotFather-in verdiyi token
@@ -289,6 +290,56 @@ def maybe_report(state: dict) -> None:
     state["day_nax"] = 0
 
 
+def fmt_report_key(key: str) -> str:
+    if not key:
+        return "hələ olmayıb"
+    day = datetime.date.fromisoformat(key[:10]).strftime("%d.%m.%Y")
+    hour = key[11:13] or f"{REPORT_HOURS[-1]:02d}"
+    return f"{day} {hour}:00"
+
+
+def handle_commands(state: dict) -> None:
+    """Bota yazılan /status əmrlərinə cavab verir."""
+    r = requests.get(
+        f"https://api.telegram.org/bot{TOKEN}/getUpdates",
+        params={"offset": state.get("tg_offset", 0), "timeout": 0,
+                "allowed_updates": json.dumps(["message"])},
+        timeout=30,
+    )
+    if not r.ok:
+        raise RuntimeError(f"Telegram getUpdates xətası: {r.status_code}")
+    wants_status = False
+    for upd in r.json().get("result", []):
+        state["tg_offset"] = upd["update_id"] + 1
+        msg = upd.get("message") or {}
+        text = (msg.get("text") or "").strip().lower()
+        if str(msg.get("chat", {}).get("id")) == CHAT_ID and text.startswith("/status"):
+            wants_status = True
+    if not wants_status:
+        return
+
+    if state.get("fails", 0) >= FAILS_BEFORE_ALERT:
+        status = "⚠️ Bot işləyir, amma saytı yoxlaya bilmir."
+    else:
+        status = "✅ Bot işləyir."
+    lines = [
+        f"{status} Son yoxlama: indi ({now_baku().strftime('%H:%M')})",
+        f"Son hesabat: {fmt_report_key(state.get('last_report', ''))}",
+        f"Son hesabatdan bəri {state.get('day_new', 0)} yeni xəbər, "
+        f"{state.get('day_nax', 0)}-i Naxçıvanla bağlı.",
+    ]
+    last_nax = state.get("last_nax")
+    if last_nax:
+        lines += [
+            "",
+            f"📰 Naxçıvanla bağlı ən son xəbər ({fmt_date(last_nax['date'])}):",
+            f"<b>{html.escape(last_nax['title'])}</b>",
+            ARTICLE_URL.format(id=last_nax["id"]),
+        ]
+    send_telegram("\n".join(lines))
+    print("/status cavablandırıldı.")
+
+
 def main() -> int:
     state = load_state()
     exit_code = 0
@@ -300,6 +351,7 @@ def main() -> int:
         else:
             handle_success(state)
         maybe_report(state)
+        handle_commands(state)
     except Exception as e:  # Telegram özü işləmirsə - GitHub e-poçtla xəbər verəcək
         print(f"Telegrama göndərmək alınmadı: {e}")
         exit_code = 1
