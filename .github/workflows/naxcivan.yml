@@ -2,7 +2,7 @@ name: Naxcivan xeberleri
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # hər 10 dəqiqədən bir
+    - cron: "*/10 * * * *"   # ehtiyat; əsas işə salma Supabase-dən gəlir
   workflow_dispatch:          # əl ilə yoxlamaq üçün "Run workflow" düyməsi
 
 permissions:
@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
